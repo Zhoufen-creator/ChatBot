@@ -2,8 +2,9 @@ import re
 from dataclasses import dataclass
 from decimal import Decimal
 
+from app.config import NO_EVIDENCE
 from app.models.chat import DocumentChatResponse, DocumentSource
-from app.services.document_service import NO_EVIDENCE, normalized_words, search_terms
+from app.rag.text_utils import normalized_words, search_terms
 
 OPERATIONS = {
     "sum": r"\b(?:tinh tong|tong so|tong cong|cong lai)\b",
@@ -12,11 +13,15 @@ OPERATIONS = {
     "collect": r"\b(?:tong hop|liet ke)\b",
     "compare": r"\b(?:so sanh|doi chieu)\b",
 }
-PREFIX = re.compile(r"^(?:hay )?(?:so sanh|doi chieu|tong hop|liet ke|tinh tong|tong cong|tong|"
-                    r"tinh trung binh(?: cong)?|trung binh cong|lay trung binh|tinh chenh lech|chenh lech) ")
+PREFIX = re.compile(
+    r"^(?:hay )?(?:so sanh|doi chieu|tong hop|liet ke|tinh tong|tong cong|tong|"
+    r"tinh trung binh(?: cong)?|trung binh cong|lay trung binh|tinh chenh lech|chenh lech) "
+)
 SEPARATOR = re.compile(r" (?:va|voi|so voi|khac gi|khac nhau voi) ")
-SUFFIX = re.compile(r" (?:(?:la|duoc|tat ca) )?(?:bao nhieu|the nao|khac nhau (?:the nao|ra sao)|"
-                    r"chenh(?: lech)?(?: nhau)?(?: bao nhieu)?|hon kem bao nhieu)$")
+SUFFIX = re.compile(
+    r" (?:(?:la|duoc|tat ca) )?(?:bao nhieu|the nao|khac nhau (?:the nao|ra sao)|"
+    r"chenh(?: lech)?(?: nhau)?(?: bao nhieu)?|hon kem bao nhieu)$"
+)
 VALUE = re.compile(
     r"(?<!\w)(\d+(?:[.,]\d+)?)\s*"
     r"(?:/\s*(\d+(?:[.,]\d+)?)(?![\w.,])|(%|đồng|vnd|triệu đồng|nghìn đồng|"
@@ -28,6 +33,8 @@ VALUE = re.compile(
 
 @dataclass(frozen=True)
 class Comparison:
+    """Kế hoạch đối chiếu hoặc tính toán giữa 2 đối tượng từ câu hỏi."""
+
     operation: str
     metric: str
     entities: tuple[str, str]
@@ -38,7 +45,8 @@ def folded(text: str) -> str:
 
 
 def operation_for(question: str) -> str | None:
-    return next((name for name, pattern in OPERATIONS.items() if re.search(pattern, folded(question))), None)
+    text = folded(question)
+    return next((name for name, pattern in OPERATIONS.items() if re.search(pattern, text)), None)
 
 
 def comparison_for(question: str) -> Comparison | None:
@@ -74,8 +82,7 @@ def quantity_answer(operation: str, quantities: list[tuple[Decimal, str]]) -> st
 
 
 def source_quantity(excerpt: str) -> tuple[Decimal, str] | None:
-    # Tính từ số và đơn vị xuất hiện trong nguyên văn. Nếu một đoạn chứa nhiều giá trị, cần khoanh hẹp nguồn.
-    values = set()
+    values: set[tuple[Decimal, str]] = set()
     for match in VALUE.finditer(excerpt):
         number, scale, unit = match.groups()
         if scale is not None:
@@ -87,12 +94,27 @@ def source_quantity(excerpt: str) -> tuple[Decimal, str] | None:
 
 
 def scoped_candidates(plan: Comparison, side: int, candidates: list[DocumentSource]) -> list[DocumentSource]:
+    """Lọc các đoạn (hoặc dòng trong đoạn recursive) khớp đúng đối tượng và tiêu chí của từng vế."""
     subject = search_terms(plan.entities[side])
     other = search_terms(plan.entities[1 - side]) - subject
     metric = search_terms(plan.metric)
-    selected = []
+    selected: list[DocumentSource] = []
+
     for source in candidates:
         context = search_terms(f"{source.filename} {source.context}")
+        lines = [line.strip() for line in source.excerpt.splitlines() if line.strip()]
+        if len(lines) > 1:
+            matching_lines = []
+            for line in lines:
+                line_terms = search_terms(line)
+                if (subject <= line_terms or subject <= context) and not other.intersection(line_terms):
+                    if metric <= line_terms or (plan.operation in {"collect", "compare"} and metric <= context | line_terms):
+                        matching_lines.append(line)
+            if matching_lines:
+                for line in matching_lines:
+                    selected.append(source.model_copy(update={"excerpt": line}))
+                continue
+
         excerpt = search_terms(source.excerpt)
         if (subject <= excerpt or subject <= context) and not other.intersection(excerpt):
             if metric <= excerpt or (plan.operation in {"collect", "compare"} and metric <= context | excerpt):
@@ -101,7 +123,7 @@ def scoped_candidates(plan: Comparison, side: int, candidates: list[DocumentSour
 
 
 def numeric_evidence(candidates: list[DocumentSource]) -> DocumentChatResponse:
-    facts = {}
+    facts: dict[tuple[Decimal, str], DocumentSource] = {}
     for source in candidates:
         quantity = source_quantity(source.excerpt)
         if quantity is not None:
@@ -109,8 +131,10 @@ def numeric_evidence(candidates: list[DocumentSource]) -> DocumentChatResponse:
     if not facts:
         return DocumentChatResponse(answer=NO_EVIDENCE)
     if len(facts) > 1:
-        return DocumentChatResponse(answer="Có nhiều giá trị khác nhau cho vế này. Cần làm rõ điều kiện.",
-                                    sources=list(facts.values()))
+        return DocumentChatResponse(
+            answer="Có nhiều giá trị khác nhau cho vế này. Cần làm rõ điều kiện.",
+            sources=list(facts.values()),
+        )
     source = next(iter(facts.values()))
     return DocumentChatResponse(answer=source.excerpt, sources=[source])
 
@@ -120,7 +144,6 @@ def combine_evidence(plan: Comparison, results: list[DocumentChatResponse]) -> D
     for index, result in enumerate(results, 1):
         lines.append(f"Nguồn cho vế {index}\n{result.answer or NO_EVIDENCE}")
         sources.extend(result.sources)
-        # Chỉ tính toán khi mỗi vế có đúng một giá trị được xác minh.
         values = {source_quantity(quote) for quote in result.answer.split("\n\n") if quote}
         if len(values) == 1 and None not in values:
             quantities.append(next(iter(values)))

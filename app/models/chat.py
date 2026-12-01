@@ -1,23 +1,6 @@
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
-
-
-class ChatRequest(BaseModel):
-    question: str
-
-    @field_validator("question")
-    @classmethod
-    def validate_question(cls, question: str) -> str:
-        # Kiểm tra sau khi bỏ khoảng trắng để API cũng từ chối câu hỏi rỗng.
-        question = question.strip()
-        if not question:
-            raise ValueError("Vui lòng nhập câu hỏi.")
-        return question
-
-
-class ChatResponse(BaseModel):
-    answer: str
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 
 class DocumentSource(BaseModel):
@@ -26,6 +9,7 @@ class DocumentSource(BaseModel):
     page: int | None = None
     memory_id: int | None = None
     context: str = Field(default="", exclude=True)
+    score: float | None = Field(default=None, exclude=True)
 
 
 class MessageFile(BaseModel):
@@ -45,19 +29,9 @@ class DocumentRead(BaseModel):
     review_reason: str | None = None
 
 
-class DocumentChatResponse(ChatResponse):
+class DocumentChatResponse(BaseModel):
+    answer: str
     sources: list[DocumentSource] = Field(default_factory=list)
-
-
-class EvidenceQuote(BaseModel):
-    model_config = ConfigDict(strict=True)
-
-    source: int
-    quote: str
-
-
-class EvidenceReply(BaseModel):
-    quotes: list[EvidenceQuote] = Field(max_length=8)
 
 
 ConversationTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
@@ -71,14 +45,9 @@ class RenameConversation(BaseModel):
     title: ConversationTitle
 
 
-class SelectDocument(BaseModel):
-    document_id: int | None = Field(gt=0)
-
-
 class Conversation(BaseModel):
     id: int
     title: str
-    document_id: int | None
     created_at: str
 
 
@@ -96,20 +65,19 @@ class ConversationDetail(Conversation):
     messages: list[StoredMessage]
 
 
-class ConversationQuestion(ChatRequest):
+class ConversationQuestion(BaseModel):
     question: str = Field(max_length=1500)
+
+    @field_validator("question")
+    @classmethod
+    def validate_question(cls, question: str) -> str:
+        question = question.strip()
+        if not question:
+            raise ValueError("Vui lòng nhập câu hỏi.")
+        return question
 
 
 class SavedReply(DocumentChatResponse):
     cached: bool = False
     attachments: list[MessageFile] = Field(default_factory=list)
     read_documents: list[DocumentRead] = Field(default_factory=list)
-
-
-class StoredDocument(BaseModel):
-    id: int
-    filename: str
-    byte_size: int
-    revision: int
-    created_at: str
-    memory_id: int | None = None
