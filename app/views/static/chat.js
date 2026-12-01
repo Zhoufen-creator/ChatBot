@@ -3,7 +3,7 @@ const form = $("#chat-form");
 const questionInput = $("#question");
 const historyList = $("#conversation-list");
 const messages = $("#messages");
-const conversation = $(".conversation");
+const conversation = $("#chat-scroll");
 const chatView = $("#chat-view");
 const memoryView = $("#memory-view");
 const chatError = $("#chat-error");
@@ -11,19 +11,44 @@ const waiting = $("#waiting");
 const memoryFeedback = $("#memory-feedback");
 const newButton = $("#new-conversation");
 const memoryButton = $("#open-memory");
+const memoryCountBadge = $("#memory-count");
 const documentInput = $("#document-file");
-const modeInput = $("#answer-mode");
+const memoryFileInput = $("#memory-file");
+const modeHint = $("#mode-hint");
+
+const MODE_HINTS = {
+    grounded: "Trả lời dựa trên tài liệu đã lưu",
+    normal: "Trò chuyện tự do",
+};
 
 let conversations = [];
 let active = null;
 let attachments = [];
+let answerMode = "grounded";
 let busy = false;
 
 function element(tag, text, className) {
     const node = document.createElement(tag);
-    if (text) node.textContent = text;
-    if (className) node.className = className;
+    if (text !== undefined && text !== null && text !== "") {
+        node.textContent = text;
+    }
+    if (className) {
+        node.className = className;
+    }
     return node;
+}
+
+function autoResizeInput() {
+    questionInput.style.height = "auto";
+    questionInput.style.height = `${Math.min(questionInput.scrollHeight, 192)}px`;
+}
+
+function setMode(mode) {
+    answerMode = mode === "normal" ? "normal" : "grounded";
+    for (const button of document.querySelectorAll(".mode-option")) {
+        button.setAttribute("aria-pressed", String(button.dataset.mode === answerMode));
+    }
+    modeHint.textContent = MODE_HINTS[answerMode];
 }
 
 function fileCard(file, remove) {
@@ -31,7 +56,9 @@ function fileCard(file, remove) {
     const extension = file.filename.split(".").pop().toUpperCase();
     card.append(element("span", extension, "file-type"));
     const name = element(file.document_id && !remove ? "a" : "span", file.filename, "file-name");
-    if (name.tagName === "A") name.href = `/api/attachments/${file.document_id}`;
+    if (name.tagName === "A") {
+        name.href = `/api/attachments/${file.document_id}`;
+    }
     card.append(name);
     if (remove) {
         const button = element("button", "×", "remove-file");
@@ -43,12 +70,170 @@ function fileCard(file, remove) {
     return card;
 }
 
-function renderReadDocument(document) {
+function renderInlineMarkdown(text) {
+    const fragment = document.createDocumentFragment();
+    const tokenPattern = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g;
+    let lastIndex = 0;
+
+    for (const match of text.matchAll(tokenPattern)) {
+        if (match.index > lastIndex) {
+            fragment.append(document.createTextNode(text.slice(lastIndex, match.index)));
+        }
+        const token = match[0];
+        if (token.startsWith("`") && token.endsWith("`")) {
+            fragment.append(element("code", token.slice(1, -1)));
+        } else if (token.startsWith("**") && token.endsWith("**")) {
+            fragment.append(element("strong", token.slice(2, -2)));
+        } else if (token.startsWith("*") && token.endsWith("*")) {
+            fragment.append(element("em", token.slice(1, -1)));
+        }
+        lastIndex = match.index + token.length;
+    }
+
+    if (lastIndex < text.length) {
+        fragment.append(document.createTextNode(text.slice(lastIndex)));
+    }
+    return fragment;
+}
+
+function isTableRow(line) {
+    return /^\|.*\|$/.test(line.trim());
+}
+
+function isTableSeparator(line) {
+    return /^\|(?:\s*:?-+:?\s*\|)+$/.test(line.trim());
+}
+
+function splitTableCells(line) {
+    return line.trim().slice(1, -1).split("|").map((cell) => cell.trim());
+}
+
+function renderMarkdown(text) {
+    const container = element("div", "", "message-body");
+    const lines = text.replace(/\r\n/g, "\n").split("\n");
+    let i = 0;
+
+    while (i < lines.length) {
+        const line = lines[i];
+        const trimmed = line.trim();
+
+        if (!trimmed) {
+            i += 1;
+            continue;
+        }
+
+        if (trimmed.startsWith("```")) {
+            const codeLines = [];
+            i += 1;
+            while (i < lines.length && !lines[i].trim().startsWith("```")) {
+                codeLines.push(lines[i]);
+                i += 1;
+            }
+            i += 1;
+            const pre = element("pre", "", "md-code");
+            pre.append(element("code", codeLines.join("\n")));
+            container.append(pre);
+            continue;
+        }
+
+        const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
+        if (headingMatch) {
+            const heading = element(headingMatch[1].length <= 2 ? "h4" : "h5");
+            heading.append(renderInlineMarkdown(headingMatch[2]));
+            container.append(heading);
+            i += 1;
+            continue;
+        }
+
+        if (isTableRow(trimmed) && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
+            const wrap = element("div", "", "table-wrap");
+            const table = element("table");
+            const thead = element("thead");
+            const headRow = element("tr");
+            for (const cell of splitTableCells(trimmed)) {
+                const th = element("th");
+                th.append(renderInlineMarkdown(cell));
+                headRow.append(th);
+            }
+            thead.append(headRow);
+            table.append(thead);
+
+            const tbody = element("tbody");
+            i += 2;
+            while (i < lines.length && isTableRow(lines[i].trim())) {
+                const tr = element("tr");
+                for (const cell of splitTableCells(lines[i].trim())) {
+                    const td = element("td");
+                    td.append(renderInlineMarkdown(cell));
+                    tr.append(td);
+                }
+                tbody.append(tr);
+                i += 1;
+            }
+            table.append(tbody);
+            wrap.append(table);
+            container.append(wrap);
+            continue;
+        }
+
+        if (/^[-*+]\s+/.test(trimmed)) {
+            const ul = element("ul");
+            while (i < lines.length && /^[-*+]\s+/.test(lines[i].trim())) {
+                const li = element("li");
+                li.append(renderInlineMarkdown(lines[i].trim().replace(/^[-*+]\s+/, "")));
+                ul.append(li);
+                i += 1;
+            }
+            container.append(ul);
+            continue;
+        }
+
+        if (/^\d+[.)]\s+/.test(trimmed)) {
+            const ol = element("ol");
+            while (i < lines.length && /^\d+[.)]\s+/.test(lines[i].trim())) {
+                const li = element("li");
+                li.append(renderInlineMarkdown(lines[i].trim().replace(/^\d+[.)]\s+/, "")));
+                ol.append(li);
+                i += 1;
+            }
+            container.append(ol);
+            continue;
+        }
+
+        const paraLines = [];
+        while (
+            i < lines.length &&
+            lines[i].trim() &&
+            !lines[i].trim().startsWith("```") &&
+            !/^#{1,6}\s+/.test(lines[i].trim()) &&
+            !/^[-*+]\s+/.test(lines[i].trim()) &&
+            !/^\d+[.)]\s+/.test(lines[i].trim()) &&
+            !(isTableRow(lines[i].trim()) && i + 1 < lines.length && isTableSeparator(lines[i + 1]))
+        ) {
+            paraLines.push(lines[i]);
+            i += 1;
+        }
+        const p = element("p");
+        paraLines.forEach((pLine, index) => {
+            if (index > 0) {
+                p.append(document.createElement("br"));
+            }
+            p.append(renderInlineMarkdown(pLine));
+        });
+        container.append(p);
+    }
+
+    return container;
+}
+
+function renderReadDocument(doc) {
     const details = element("details", "", "read-document");
     details.open = true;
-    details.append(element("summary", document.filename));
-    if (document.review_reason) details.append(element("p", document.review_reason, "memory-meta"));
-    for (const [index, section] of document.sections.entries()) {
+    details.append(element("summary", doc.filename));
+    if (doc.review_reason) {
+        details.append(element("p", doc.review_reason, "memory-meta"));
+    }
+    for (const [index, section] of doc.sections.entries()) {
         const text = element("pre", section.text, "document-text");
         text.tabIndex = 0;
         if (section.page === null) {
@@ -63,26 +248,69 @@ function renderReadDocument(document) {
     return details;
 }
 
-function appendMessage(role, content, sources = [], files = [], cached = false, readDocuments = []) {
+function appendMessage(role, content, files = [], readDocuments = []) {
     const message = element("article", "", `message message--${role}`);
-    message.append(element("h3", role === "user" ? "Bạn" : "AI"));
+    if (role === "assistant") {
+        const header = element("div", "", "message-header");
+        const author = element("div", "", "message-author");
+        author.append(element("span", "AI", "avatar-ai"), element("span", "Trợ lý"));
+        header.append(author);
+
+        if (content) {
+            const copy = element("button", "Sao chép", "copy-button");
+            copy.type = "button";
+            copy.addEventListener("click", async () => {
+                try {
+                    await navigator.clipboard.writeText(content);
+                    copy.textContent = "Đã chép";
+                    copy.classList.add("copied");
+                    setTimeout(() => {
+                        copy.textContent = "Sao chép";
+                        copy.classList.remove("copied");
+                    }, 1500);
+                } catch {
+                    copy.textContent = "Lỗi sao chép";
+                }
+            });
+            header.append(copy);
+        }
+        message.append(header);
+    }
+
     if (files.length) {
         const cards = element("div", "", "file-list");
         cards.append(...files.map((file) => fileCard(file)));
         message.append(cards);
     }
-    if (content) message.append(element("p", content));
-    for (const document of readDocuments) message.append(renderReadDocument(document));
-    if (cached) message.append(element("p", "Dùng lại câu trả lời đã lưu", "cache-note"));
-    for (const source of sources) {
-        // Nội dung file và nguồn luôn được hiển thị dưới dạng văn bản.
-        const details = element("details", "", "source");
-        details.open = true;
-        const page = source.page ? ` · Trang ${source.page}` : "";
-        const origin = source.memory_id ? "Memory" : "Nguồn";
-        details.append(element("summary", `${origin} · ${source.filename}${page}`), element("p", source.excerpt));
-        message.append(details);
+
+    if (content) {
+        if (role === "assistant") {
+            message.append(renderMarkdown(content));
+        } else {
+            message.append(element("p", content));
+        }
     }
+
+    for (const doc of readDocuments) {
+        message.append(renderReadDocument(doc));
+    }
+
+    $("#welcome").hidden = true;
+    messages.append(message);
+    return message;
+}
+
+function appendTypingIndicator() {
+    const message = element("article", "", "message message--assistant");
+    const header = element("div", "", "message-header");
+    const author = element("div", "", "message-author");
+    author.append(element("span", "AI", "avatar-ai"), element("span", "Trợ lý"));
+    header.append(author);
+    message.append(header);
+
+    const dots = element("div", "", "typing-dots");
+    dots.append(element("span", "", "dot"), element("span", "", "dot"), element("span", "", "dot"), element("span", "Đang trả lời…"));
+    message.append(dots);
     $("#welcome").hidden = true;
     messages.append(message);
     return message;
@@ -93,9 +321,11 @@ async function api(path, options) {
     try {
         response = await fetch(`/api${path}`, { ...options, cache: "no-store" });
     } catch {
-        throw new Error("Không kết nối được với FastAPI.");
+        throw new Error("Không kết nối được với máy chủ.");
     }
-    if (response.status === 204) return;
+    if (response.status === 204) {
+        return;
+    }
     const data = await response.json().catch(() => null);
     if (!response.ok || data === null) {
         const detail = typeof data?.detail === "string" ? data.detail : data?.detail?.[0]?.msg;
@@ -111,17 +341,34 @@ function jsonOptions(method, data) {
 function syncControls() {
     newButton.disabled = busy;
     memoryButton.disabled = busy;
-    for (const selector of ["#rename-conversation", "#delete-conversation", "#attach-file", "#question",
-        "#answer-mode", "#send-button"]) {
+    for (const selector of ["#rename-conversation", "#delete-conversation", "#attach-file", "#question", "#send-button"]) {
         $(selector).disabled = busy || !active;
+    }
+    for (const button of document.querySelectorAll(".mode-option")) {
+        button.disabled = busy || !active;
+    }
+    for (const button of document.querySelectorAll(".prompt-chip")) {
+        button.disabled = busy || !active;
     }
     for (const button of document.querySelectorAll("#conversation-list button, #pending-files button, #memory-view button")) {
         button.disabled = busy || (button.id === "clear-memory" && !$("#memory-list button"));
     }
 }
 
+async function refreshMemoryBadge() {
+    try {
+        const items = await api("/memory");
+        memoryCountBadge.textContent = String(items.length);
+        memoryCountBadge.hidden = items.length === 0;
+    } catch {
+        memoryCountBadge.hidden = true;
+    }
+}
+
 async function runAction(action, status = "") {
-    if (busy) return;
+    if (busy) {
+        return;
+    }
     busy = true;
     chatError.textContent = "";
     memoryFeedback.textContent = "";
@@ -145,25 +392,66 @@ function toggleSidebar(open) {
     $("#menu-toggle").setAttribute("aria-label", open ? "Đóng thanh bên" : "Mở thanh bên");
 }
 
+async function removeConversation(item) {
+    if (!window.confirm(`Xóa cuộc trò chuyện “${item.title}”?`)) {
+        return;
+    }
+    await runAction(async () => {
+        await api(`/conversations/${item.id}`, { method: "DELETE" });
+        const wasActive = active?.id === item.id;
+        conversations = conversations.filter((conv) => conv.id !== item.id);
+        if (!conversations.length) {
+            await createConversation();
+            return;
+        }
+        if (wasActive || !active) {
+            await openConversation(conversations[0].id);
+        } else {
+            renderConversations();
+        }
+    });
+}
+
 function renderConversations() {
     historyList.replaceChildren();
     for (const item of conversations) {
-        const row = element("li");
+        const isActive = !chatView.hidden && active?.id === item.id;
+        const row = element("li", "", "conversation-row");
+        if (isActive) {
+            row.dataset.active = "true";
+        }
+
         const button = element("button", item.title, "conversation-item");
         button.type = "button";
         button.title = item.title;
-        if (!chatView.hidden && active?.id === item.id) button.setAttribute("aria-current", "true");
+        if (isActive) {
+            button.setAttribute("aria-current", "true");
+        }
         button.addEventListener("click", () => runAction(() => openConversation(item.id)));
-        row.append(button);
+
+        const del = element("button", "×", "conversation-delete");
+        del.type = "button";
+        del.title = `Xóa “${item.title}”`;
+        del.setAttribute("aria-label", `Xóa cuộc trò chuyện ${item.title}`);
+        del.addEventListener("click", (event) => {
+            event.stopPropagation();
+            removeConversation(item);
+        });
+
+        row.append(button, del);
         historyList.append(row);
     }
 }
 
 function renderAttachments() {
-    $("#pending-files").replaceChildren(...attachments.map((file, index) => fileCard(file, () => {
-        attachments.splice(index, 1);
-        renderAttachments();
-    })));
+    $("#pending-files").replaceChildren(
+        ...attachments.map((file, index) =>
+            fileCard(file, () => {
+                attachments.splice(index, 1);
+                renderAttachments();
+            }),
+        ),
+    );
 }
 
 function addAttachments(files) {
@@ -176,8 +464,14 @@ function addAttachments(files) {
             chatError.textContent = "Chọn tệp .md, .pdf, .doc hoặc .docx, tối đa 5 MB mỗi tệp.";
             continue;
         }
-        if (!attachments.some((current) => current.filename === file.filename && current.byte_size === file.byte_size
-            && current.local.lastModified === file.local.lastModified)) {
+        if (
+            !attachments.some(
+                (current) =>
+                    current.filename === file.filename &&
+                    current.byte_size === file.byte_size &&
+                    current.local.lastModified === file.local.lastModified,
+            )
+        ) {
             attachments.push(file);
         }
     }
@@ -188,8 +482,11 @@ async function openConversation(id) {
     const same = active?.id === id;
     active = id ? await api(`/conversations/${id}`) : null;
     const url = new URL(location.href);
-    if (active) url.searchParams.set("conversation", active.id);
-    else url.searchParams.delete("conversation");
+    if (active) {
+        url.searchParams.set("conversation", active.id);
+    } else {
+        url.searchParams.delete("conversation");
+    }
     history.replaceState(null, "", url);
     chatView.hidden = false;
     memoryView.hidden = true;
@@ -198,13 +495,14 @@ async function openConversation(id) {
     $("#conversation-title").textContent = active?.title ?? "Chatbox";
     if (!same) {
         questionInput.value = "";
+        autoResizeInput();
         attachments = [];
         renderAttachments();
     }
     messages.replaceChildren();
     $("#welcome").hidden = false;
     for (const message of active?.messages ?? []) {
-        appendMessage(message.role, message.content, message.sources, message.attachments, false, message.read_documents);
+        appendMessage(message.role, message.content, message.attachments, message.read_documents);
     }
     conversation.scrollTop = conversation.scrollHeight;
     renderConversations();
@@ -215,6 +513,27 @@ async function createConversation() {
     const item = await api("/conversations", jsonOptions("POST", {}));
     conversations.unshift(item);
     await openConversation(item.id);
+    questionInput.focus();
+}
+
+async function maybeAutoTitle(question, files) {
+    if (!active || active.title !== "Cuộc trò chuyện mới") {
+        return;
+    }
+    const raw = question || (files[0] ? `Tài liệu: ${files[0].filename}` : "");
+    const title = raw.replace(/\s+/g, " ").trim().slice(0, 60);
+    if (!title) {
+        return;
+    }
+    try {
+        const updated = await api(`/conversations/${active.id}`, jsonOptions("PATCH", { title }));
+        active.title = updated.title;
+        conversations = conversations.map((item) => (item.id === updated.id ? updated : item));
+        $("#conversation-title").textContent = updated.title;
+        renderConversations();
+    } catch {
+        // Bỏ qua nếu đổi tên tự động thất bại.
+    }
 }
 
 form.addEventListener("submit", (event) => {
@@ -227,30 +546,103 @@ form.addEventListener("submit", (event) => {
     runAction(async () => {
         const formData = new FormData();
         formData.set("question", question);
-        formData.set("mode", modeInput.value);
-        for (const file of attachments) {
+        formData.set("mode", answerMode);
+        const sentFiles = [...attachments];
+        for (const file of sentFiles) {
             formData.append("files", file.local);
         }
 
-        const pending = appendMessage("user", question || "Đọc tài liệu đính kèm.", [], attachments.map(
-            (file) => ({ filename: file.filename, byte_size: file.byte_size }),
-        ));
+        const pending = appendMessage(
+            "user",
+            question || "Đọc tài liệu đính kèm.",
+            sentFiles.map((file) => ({ filename: file.filename, byte_size: file.byte_size })),
+        );
+        const typing = appendTypingIndicator();
         conversation.scrollTop = conversation.scrollHeight;
+
         try {
             const reply = await api(`/conversations/${active.id}/turns`, { method: "POST", body: formData });
+            typing.remove();
             pending.remove();
-            appendMessage("user", question || "Đọc tài liệu đính kèm.", [], reply.attachments);
-            appendMessage("assistant", reply.answer, reply.sources, [], reply.cached, reply.read_documents);
+            appendMessage("user", question || "Đọc tài liệu đính kèm.", reply.attachments);
+            appendMessage("assistant", reply.answer, [], reply.read_documents);
             questionInput.value = "";
+            autoResizeInput();
             attachments = [];
             renderAttachments();
             conversation.scrollTop = conversation.scrollHeight;
+            await maybeAutoTitle(question, sentFiles);
+            await refreshMemoryBadge();
         } catch (error) {
+            typing.remove();
             pending.remove();
             $("#welcome").hidden = messages.childElementCount > 0;
             throw error;
         }
-    }, attachments.length ? "Đang đọc tài liệu và xử lý tin nhắn…" : "Đang xử lý tin nhắn…").then(() => questionInput.focus());
+    }).then(() => questionInput.focus());
+});
+
+questionInput.addEventListener("input", autoResizeInput);
+questionInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        if (!busy && active) {
+            form.requestSubmit();
+        }
+    }
+});
+
+for (const button of document.querySelectorAll(".mode-option")) {
+    button.addEventListener("click", () => setMode(button.dataset.mode));
+}
+
+for (const chip of document.querySelectorAll(".prompt-chip")) {
+    chip.addEventListener("click", () => {
+        questionInput.value = chip.dataset.prompt || "";
+        autoResizeInput();
+        questionInput.focus();
+    });
+}
+
+function setupDropZone(zone, onFiles) {
+    let depth = 0;
+    zone.addEventListener("dragenter", (event) => {
+        if (!event.dataTransfer?.types?.includes("Files")) {
+            return;
+        }
+        event.preventDefault();
+        depth += 1;
+        zone.classList.add("is-dragover");
+    });
+    zone.addEventListener("dragover", (event) => {
+        if (!event.dataTransfer?.types?.includes("Files")) {
+            return;
+        }
+        event.preventDefault();
+    });
+    zone.addEventListener("dragleave", () => {
+        depth = Math.max(0, depth - 1);
+        if (depth === 0) {
+            zone.classList.remove("is-dragover");
+        }
+    });
+    zone.addEventListener("drop", (event) => {
+        event.preventDefault();
+        depth = 0;
+        zone.classList.remove("is-dragover");
+        if (event.dataTransfer?.files?.length) {
+            onFiles(Array.from(event.dataTransfer.files));
+        }
+    });
+}
+
+setupDropZone(chatView, (files) => {
+    chatError.textContent = "";
+    addAttachments(files.map((local) => ({ local, filename: local.name, byte_size: local.size })));
+});
+
+setupDropZone(memoryView, (files) => {
+    uploadMemoryFiles(files);
 });
 
 $("#attach-file").addEventListener("click", () => documentInput.click());
@@ -259,88 +651,101 @@ documentInput.addEventListener("change", () => {
     addAttachments(Array.from(documentInput.files, (local) => ({ local, filename: local.name, byte_size: local.size })));
     documentInput.value = "";
 });
+
 $("#menu-toggle").addEventListener("click", () => toggleSidebar(!document.body.hasAttribute("data-sidebar-open")));
 $("#sidebar-backdrop").addEventListener("click", () => toggleSidebar(false));
 newButton.addEventListener("click", () => runAction(createConversation));
 
 $("#rename-conversation").addEventListener("click", () => {
     const title = window.prompt("Tên cuộc trò chuyện", active.title)?.trim();
-    if (!title || title === active.title) return;
+    if (!title || title === active.title) {
+        return;
+    }
     runAction(async () => {
         const updated = await api(`/conversations/${active.id}`, jsonOptions("PATCH", { title }));
         active.title = updated.title;
-        conversations = conversations.map((item) => item.id === updated.id ? updated : item);
+        conversations = conversations.map((item) => (item.id === updated.id ? updated : item));
         $("#conversation-title").textContent = updated.title;
         renderConversations();
     });
 });
 
 $("#delete-conversation").addEventListener("click", () => {
-    if (!window.confirm(`Xóa cuộc trò chuyện “${active.title}” và lịch sử của nó?`)) return;
-    runAction(async () => {
-        await api(`/conversations/${active.id}`, { method: "DELETE" });
-        conversations = conversations.filter((item) => item.id !== active.id);
-        await openConversation(conversations[0]?.id);
-    });
+    if (active) {
+        removeConversation(active);
+    }
 });
 
 function memoryMetadata(item) {
-    const kind = item.kind === "document" ? "Tài liệu" : "Ghi chú hội thoại";
+    const kind = item.kind === "document" ? "Tài liệu" : "Ghi chú";
     const date = new Date(item.created_at.replace(" ", "T") + "Z");
-    const status = item.status === "needs_review" ? "Cần kiểm tra" : "Đã học";
-    return `${kind} · ${status} · ${date.toLocaleString("vi-VN")}`;
+    return `${kind} · ${date.toLocaleString("vi-VN")}`;
+}
+
+function statusPill(status) {
+    const isReview = status === "needs_review";
+    return element("span", isReview ? "Cần kiểm tra" : "Đã lưu", `status-pill ${isReview ? "is-review" : "is-learned"}`);
 }
 
 async function showMemoryItem(id) {
     const item = await api(`/memory/${id}`);
     const detail = $("#memory-detail");
-    const remove = element("button", "Xóa mục này", "quiet danger");
+
+    const header = element("div", "", "memory-detail-header");
+    const titleWrap = element("div");
+    titleWrap.append(element("h3", item.source));
+    const meta = element("div", "", "memory-meta");
+    meta.append(statusPill(item.status), element("span", memoryMetadata(item)));
+    titleWrap.append(meta);
+
+    const actions = element("div", "", "memory-detail-actions");
+    if (item.can_reprocess) {
+        const retry = element("button", "Xử lý lại", "quiet");
+        retry.type = "button";
+        retry.addEventListener("click", () =>
+            runAction(async () => {
+                memoryFeedback.textContent = "Đang xử lý lại tài liệu…";
+                const result = await api(`/memory/${id}/reprocess`, { method: "POST" });
+                await renderMemory();
+                await showMemoryItem(id);
+                memoryFeedback.textContent =
+                    result.status === "learned"
+                        ? "Đã xử lý lại tài liệu."
+                        : "Giữ bản cũ. Tài liệu cần kiểm tra.";
+            }),
+        );
+        actions.append(retry);
+    }
+
+    const remove = element("button", "Xóa", "quiet danger");
     remove.type = "button";
     remove.addEventListener("click", () => {
-        if (window.confirm(`Xóa Memory từ “${item.source}”?`)) {
+        if (window.confirm(`Xóa tài liệu “${item.source}”?`)) {
             runAction(async () => {
                 await api(`/memory/${id}`, { method: "DELETE" });
                 await renderMemory();
             });
         }
     });
-    detail.replaceChildren(element("h3", item.source), element("p", memoryMetadata(item), "memory-meta"), remove);
-    if (item.can_reprocess) {
-        const retry = element("button", "Xử lý lại tài liệu", "quiet");
-        retry.type = "button";
-        retry.addEventListener("click", () => runAction(async () => {
-            memoryFeedback.textContent = "Đang đọc lại tệp gốc…";
-            const result = await api(`/memory/${id}/reprocess`, { method: "POST" });
-            await renderMemory();
-            await showMemoryItem(id);
-            memoryFeedback.textContent = result.status === "learned"
-                ? "Đã xử lý lại tài liệu."
-                : "Giữ bản trích xuất cũ. Tài liệu cần kiểm tra.";
-        }));
-        detail.append(retry);
+    actions.append(remove);
+
+    header.append(titleWrap, actions);
+    detail.replaceChildren(header);
+
+    if (item.review_reason) {
+        detail.append(element("p", item.review_reason, "feedback error"));
     }
-    if (item.review_reason) detail.append(element("p", item.review_reason, "memory-meta"));
-    if (item.pages?.length) {
-        const methods = element("ul");
-        for (const page of item.pages) {
-            const note = page.warning || page.layout_warning;
-            const tables = page.tables ? ` · ${page.tables} bảng` : "";
-            methods.append(element("li", `Trang ${page.page} · ${page.method}${tables}${note ? ` · ${note}` : ""}`));
-        }
-        detail.append(methods);
-    }
+
     if (item.extracted_text !== null && item.extracted_text !== undefined) {
-        const text = element("pre", item.extracted_text, "document-text");
+        const fullPanel = element("pre", item.extracted_text, "document-text");
+        fullPanel.tabIndex = 0;
+        detail.append(fullPanel);
+    } else if (item.chunks?.length) {
+        const text = element("pre", item.chunks.map((c) => c.text).join("\n\n"), "document-text");
         text.tabIndex = 0;
         detail.append(text);
-    } else {
-        for (const chunk of item.chunks) {
-            const section = element("section");
-            if (chunk.page) section.append(element("strong", `Trang ${chunk.page}`, "memory-meta"));
-            section.append(element("p", chunk.text));
-            detail.append(section);
-        }
     }
+
     for (const button of $("#memory-list").querySelectorAll("button")) {
         button.setAttribute("aria-current", String(button.dataset.id === String(id)));
     }
@@ -353,50 +758,101 @@ async function renderMemory() {
     list.replaceChildren();
     $("#memory-detail").replaceChildren();
     $("#clear-memory").hidden = query.length > 0;
+    if (!query) {
+        memoryCountBadge.textContent = String(items.length);
+        memoryCountBadge.hidden = items.length === 0;
+    }
     if (!items.length) {
-        list.textContent = query ? "Không tìm thấy mục phù hợp." : "Memory chưa có kiến thức.";
+        list.append(element("p", query ? "Không tìm thấy tài liệu phù hợp." : "Chưa có tài liệu nào được lưu.", "feedback"));
         return;
     }
     for (const item of items) {
-        const button = element("button", item.source, "memory-item");
+        const button = element("button", "", "memory-item");
         button.type = "button";
         button.dataset.id = item.id;
-        button.append(element("span", memoryMetadata(item), "memory-meta"));
+        const meta = element("div", "", "memory-meta");
+        meta.append(statusPill(item.status), element("span", memoryMetadata(item)));
+        button.append(element("span", item.source), meta);
         button.addEventListener("click", () => runAction(() => showMemoryItem(item.id)));
         list.append(button);
     }
     await showMemoryItem(items[0].id);
 }
 
-memoryButton.addEventListener("click", () => runAction(async () => {
-    if (!memoryView.hidden) {
-        await openConversation(active?.id);
+function uploadMemoryFiles(files) {
+    const valid = files.filter((f) => /\.(md|pdf|docx?)$/i.test(f.name) && f.size <= 5 * 1024 * 1024);
+    if (!valid.length) {
+        memoryFeedback.textContent = "Chọn tệp .md, .pdf, .doc hoặc .docx, tối đa 5 MB mỗi tệp.";
         return;
     }
-    memoryView.hidden = false;
-    chatView.hidden = true;
-    $("#conversation-actions").hidden = true;
-    $("#conversation-title").textContent = "Memory";
-    memoryButton.setAttribute("aria-current", "page");
-    renderConversations();
-    toggleSidebar(false);
-    await renderMemory();
-}));
+    if (valid.length > 4) {
+        memoryFeedback.textContent = "Mỗi lần tải tối đa 4 tệp.";
+        return;
+    }
+    runAction(async () => {
+        const formData = new FormData();
+        for (const file of valid) {
+            formData.append("files", file);
+        }
+        const res = await api("/memory/upload", { method: "POST", body: formData });
+        await renderMemory();
+        const warnCount = res.items.filter((i) => i.review_reason).length;
+        memoryFeedback.textContent = warnCount
+            ? `Đã tải lên ${res.items.length} tệp (${warnCount} tệp cần kiểm tra).`
+            : `Đã lưu ${res.items.length} tệp.`;
+    }, "Đang xử lý tài liệu…");
+}
+
+$("#memory-upload").addEventListener("click", () => memoryFileInput.click());
+memoryFileInput.addEventListener("change", () => {
+    const files = Array.from(memoryFileInput.files || []);
+    memoryFileInput.value = "";
+    if (files.length) {
+        uploadMemoryFiles(files);
+    }
+});
+
+memoryButton.addEventListener("click", () =>
+    runAction(async () => {
+        if (!memoryView.hidden) {
+            await openConversation(active?.id);
+            return;
+        }
+        memoryView.hidden = false;
+        chatView.hidden = true;
+        $("#conversation-actions").hidden = true;
+        $("#conversation-title").textContent = "Tài liệu đã lưu";
+        memoryButton.setAttribute("aria-current", "page");
+        renderConversations();
+        toggleSidebar(false);
+        await renderMemory();
+    }),
+);
+
 $("#memory-search-form").addEventListener("submit", (event) => {
     event.preventDefault();
     runAction(renderMemory);
 });
+
 $("#clear-memory").addEventListener("click", () => {
-    if (window.confirm("Xóa toàn bộ kiến thức đã học trong Memory?")) runAction(async () => {
-        await api("/memory", { method: "DELETE" });
-        await renderMemory();
-    });
+    if (window.confirm("Xóa toàn bộ tài liệu đã lưu?")) {
+        runAction(async () => {
+            await api("/memory", { method: "DELETE" });
+            await renderMemory();
+        });
+    }
 });
+
+setMode("grounded");
 
 runAction(async () => {
     conversations = await api("/conversations");
+    await refreshMemoryBadge();
     const requestedId = new URLSearchParams(location.search).get("conversation");
     const selected = conversations.find((item) => String(item.id) === requestedId) ?? conversations[0];
-    if (selected) await openConversation(selected.id);
-    else await createConversation();
+    if (selected) {
+        await openConversation(selected.id);
+    } else {
+        await createConversation();
+    }
 });
