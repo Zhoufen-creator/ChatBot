@@ -8,14 +8,14 @@ import pymupdf
 from pdfminer.pdfexceptions import PDFException
 from pdfplumber.utils.exceptions import PdfminerException
 
-from app.services.pdf_ocr import needs_ocr, ocr_candidates
+from app.readers.pdf_ocr import needs_ocr, ocr_candidates
 
 SCALED_VALUE = re.compile(r"\b\d+(?:[.,]\d+)?\s*/\s*\d+(?:[.,]\d+)?\b")
 DECIMAL_VALUE = re.compile(r"\b\d+[.,]\d+(?![\w.])")
 PLUMBER_ERRORS = (PdfminerException, PDFException, ValueError, IndexError, TypeError, RuntimeError)
 
 
-def numbers(text: str, pattern) -> set[str]:
+def numbers(text: str, pattern: re.Pattern[str]) -> set[str]:
     return {re.sub(r"\s+", "", value.replace(",", ".")) for value in pattern.findall(text)}
 
 
@@ -26,17 +26,18 @@ def word_overlap(a: str, b: str) -> float:
 
 
 def plumber_text(page) -> tuple[str, int]:
-    tables = [table for table in page.find_tables()
-              if len(table.rows) >= 2 and len(table.columns) >= 2]
+    """Trích xuất văn bản trang PDF qua pdfplumber, tách bảng biểu thành dòng phân cách bằng '|'."""
+    tables = [table for table in page.find_tables() if len(table.rows) >= 2 and len(table.columns) >= 2]
     if not tables:
         return page.extract_text() or "", 0
 
-    # Loại chữ trong các ô khỏi luồng văn bản, rồi chèn từng hàng vào vị trí của bảng.
-    remaining = page.filter(lambda item: item["object_type"] != "char" or not any(
-        x0 <= (item["x0"] + item["x1"]) / 2 <= x1 and
-        top <= (item["top"] + item["bottom"]) / 2 <= bottom
-        for x0, top, x1, bottom in (table.bbox for table in tables)
-    ))
+    remaining = page.filter(
+        lambda item: item["object_type"] != "char"
+        or not any(
+            x0 <= (item["x0"] + item["x1"]) / 2 <= x1 and top <= (item["top"] + item["bottom"]) / 2 <= bottom
+            for x0, top, x1, bottom in (table.bbox for table in tables)
+        )
+    )
     parts = [(line["top"], line["text"]) for line in remaining.extract_text_lines()]
     for table in tables:
         rows = [" | ".join((cell or "").replace("\n", " ") for cell in row) for row in table.extract()]
@@ -45,6 +46,7 @@ def plumber_text(page) -> tuple[str, int]:
 
 
 def page_text(page, alternative, can_ocr: bool) -> tuple[str, dict]:
+    """Đọc một trang PDF bằng PyMuPDF và pdfplumber, tự động OCR khi cần và ghi nhận cảnh báo."""
     native = page.get_text(sort=True).strip()
     fallback, tables = "", 0
     if alternative is not None:
@@ -52,11 +54,14 @@ def page_text(page, alternative, can_ocr: bool) -> tuple[str, dict]:
             fallback, tables = plumber_text(alternative)
         except PLUMBER_ERRORS:
             pass
+
     bad_native = needs_ocr(native)
     bad_fallback = needs_ocr(fallback)
-    report = {"page": page.number + 1, "method": "PyMuPDF", "tables": 0, "warning": None}
-    has_image = any(pymupdf.Rect(image["bbox"]).get_area() >= page.rect.get_area() * 0.20
-                    for image in page.get_image_info())
+    report: dict = {"page": page.number + 1, "method": "PyMuPDF", "tables": 0, "warning": None}
+    has_image = any(
+        pymupdf.Rect(image["bbox"]).get_area() >= page.rect.get_area() * 0.20
+        for image in page.get_image_info()
+    )
     sparse_image = has_image and max(len(native.split()), len(fallback.split())) < 35
 
     if not sparse_image and (not bad_native or not bad_fallback):
@@ -82,15 +87,17 @@ def page_text(page, alternative, can_ocr: bool) -> tuple[str, dict]:
         report["warning"] = str(error)
         return native or fallback, report
 
-    # PSM 3 giữ các khối theo bố cục. PSM 6 giúp đối chiếu và thay thế khi khối chữ bị bỏ nhiều.
     text, confidence = first
     if not text or (len(text.split()) < 0.84 * len(second[0].split()) and second[1] >= confidence - 6):
         text, confidence = second
     report.update(confidence=round(confidence, 1), layout_warning="OCR có thể sai dấu hoặc bố cục.")
+
     if confidence < 82 or word_overlap(first[0], second[0]) < 0.72:
         report["warning"] = "Kết quả OCR thiếu chữ hoặc hai cách phân vùng không thống nhất."
-    elif (numbers(first[0], SCALED_VALUE) != numbers(second[0], SCALED_VALUE)
-          or numbers(first[0], DECIMAL_VALUE) != numbers(second[0], DECIMAL_VALUE)):
+    elif (
+        numbers(first[0], SCALED_VALUE) != numbers(second[0], SCALED_VALUE)
+        or numbers(first[0], DECIMAL_VALUE) != numbers(second[0], DECIMAL_VALUE)
+    ):
         report["warning"] = "Hai lượt OCR không thống nhất về số liệu. Cần đối chiếu bản gốc."
     elif not numbers(native, SCALED_VALUE).intersection(numbers(fallback, SCALED_VALUE)) <= numbers(text, SCALED_VALUE):
         report["warning"] = "OCR bỏ sót giá trị có trong cả hai bản trích xuất lớp chữ."
@@ -100,7 +107,9 @@ def page_text(page, alternative, can_ocr: bool) -> tuple[str, dict]:
 
 
 def read_pdf(content: bytes, max_pages: int, max_chars: int) -> tuple[list[str], list[dict]]:
-    pages, report = [], []
+    """Đọc toàn bộ PDF theo từng trang và trả về danh sách văn bản trang cùng báo cáo chất lượng."""
+    pages: list[str] = []
+    report: list[dict] = []
     total, ocr_pages = 0, 0
     try:
         with ExitStack() as stack:
