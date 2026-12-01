@@ -1,26 +1,33 @@
-# Chạy Chatbox trên Windows
+# Chatbox RAG trên Windows
+
+Ứng dụng hỏi đáp tài liệu (`.md`, `.pdf`, `.doc`, `.docx`) với **FastAPI**, **SQLite Vector Store**, **Recursive + Section-aware Chunking**, **Multilingual E5 Embeddings (`intfloat/multilingual-e5-small`)** và **Groq LLM API**.
 
 ## 1. Chuẩn bị
 
-- Cài Git, Python 3.11 trở lên và Ollama. Mở Ollama từ menu Start.
+- Cài Git và Python 3.11 trở lên.
+- Tạo API Key tại [Groq Console](https://console.groq.com/).
 - Nếu cần đọc PDF scan, cài Tesseract OCR với dữ liệu ngôn ngữ `vie` và `eng`.
 - Nếu cần đọc tệp Word `.doc` cũ, cài LibreOffice.
 
-## 2. Tải dự án
+## 2. Cấu hình môi trường
 
-Mở PowerShell, thay `URL_GIT` bằng địa chỉ kho Git của dự án rồi chạy.
+Sao chép `.env.example` thành `.env` và điền `GROQ_API_KEY`:
 
 ```powershell
-git clone "URL_GIT" Chatbox
-cd Chatbox
+Copy-Item .env.example .env
 ```
 
-## 3. Cài thư viện và tải mô hình
+Các biến cấu hình trong `.env`:
+
+- `GROQ_API_KEY`: khóa API Groq (bắt buộc).
+- `GROQ_MODEL`: mô hình sinh câu trả lời (mặc định `openai/gpt-oss-20b`).
+- `EMBEDDING_MODEL`: mô hình embedding họ E5 (mặc định `intfloat/multilingual-e5-small`).
+
+## 3. Cài thư viện
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-ollama pull qwen2.5:3b
 ```
 
 ## 4. Chạy ứng dụng
@@ -30,3 +37,27 @@ ollama pull qwen2.5:3b
 ```
 
 Giữ PowerShell mở và truy cập [http://127.0.0.1:8000](http://127.0.0.1:8000).
+
+## 5. Chạy kiểm thử
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -v
+```
+
+## 6. Chạy nhanh với Docker (khuyên dùng)
+
+Mở Docker Desktop, đảm bảo đã có tệp `.env`, sau đó chỉ cần chạy:
+
+- **Chạy ứng dụng** (tự reload khi sửa code, kèm sẵn Tesseract OCR & LibreOffice):
+  ```powershell
+  docker compose up
+  ```
+- **Chạy toàn bộ kiểm thử**:
+  ```powershell
+  docker compose run --rm test
+  ```
+- **Build lại image khi đổi `requirements.txt` hoặc `Dockerfile`**:
+  ```powershell
+  docker compose build
+  ```
+
