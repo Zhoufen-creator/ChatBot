@@ -9,6 +9,8 @@ from app.rag.text_utils import normalized_words
 from app.repositories.chat_repository import ChatRepository, RepositoryError
 
 memory_lock = RLock()
+_recall_cache_lock = RLock()
+_recall_cache: dict[str, tuple[int, list[dict], np.ndarray]] = {}
 
 # Tài liệu dùng chung văn bản với thư viện document_texts; ghi chú giữ văn bản trực tiếp trong memory_chunks.
 CHUNK_TEXT = """CASE WHEN i.processing_key IS NULL THEN c.text
@@ -105,9 +107,15 @@ class MemoryRepository:
             return item
 
     def recall_all(self) -> tuple[int, list[dict], np.ndarray]:
-        """Lấy toàn bộ đoạn kiến thức đã học kèm ma trận vector E5 để tìm kiếm cosine similarity."""
+        """Lấy toàn bộ đoạn kiến thức đã học kèm ma trận vector E5 (có cache theo revision trong RAM)."""
+        db_key = str(self.chat.database.resolve())
         with self.chat.connect() as db:
             version = self.revision(db)
+            with _recall_cache_lock:
+                cached = _recall_cache.get(db_key)
+                if cached is not None and cached[0] == version:
+                    return cached[0], list(cached[1]), cached[2]
+
             rows = db.execute(
                 f"""SELECT i.id AS memory_id, i.source, {CHUNK_TEXT} AS text, c.page, c.context,
                            substr(d.extracted_text, 1, 1000) AS heading, c.embedding
@@ -119,7 +127,12 @@ class MemoryRepository:
             ).fetchall()
 
         if not rows:
-            return version, [], np.empty((0, 0), dtype=np.float32)
+            empty = np.empty((0, 0), dtype=np.float32)
+            with _recall_cache_lock:
+                if len(_recall_cache) >= 8:
+                    _recall_cache.clear()
+                _recall_cache[db_key] = (version, [], empty)
+            return version, [], empty
 
         records = []
         vectors = []
@@ -127,7 +140,13 @@ class MemoryRepository:
             item = dict(row)
             vectors.append(decode_vector(item.pop("embedding")))
             records.append(item)
-        return version, records, np.vstack(vectors)
+        matrix = np.vstack(vectors)
+        matrix.flags.writeable = False
+        with _recall_cache_lock:
+            if len(_recall_cache) >= 8:
+                _recall_cache.clear()
+            _recall_cache[db_key] = (version, records, matrix)
+        return version, list(records), matrix
 
     def conversation_history(self, conversation_id: int, limit: int = 8) -> list[dict[str, str]]:
         """Lấy lịch sử các lượt chat gần nhất cho chế độ chat thường."""
@@ -306,7 +325,7 @@ class MemoryRepository:
                     json.dumps([item.model_dump() for item in read_documents or []], ensure_ascii=False),
                 ),
             )
-            if cache_key and reply.sources:
+            if cache_key and reply.answer.strip():
                 db.execute(
                     "INSERT OR IGNORE INTO grounded_cache (conversation_id, cache_key, response_json) VALUES (?, ?, ?)",
                     (conversation_id, cache_key, reply.model_dump_json()),

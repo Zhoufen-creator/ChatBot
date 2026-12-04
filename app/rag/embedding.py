@@ -1,3 +1,4 @@
+from functools import lru_cache
 from threading import Lock
 
 import numpy as np
@@ -54,16 +55,23 @@ def embed_passages(texts: list[str]) -> np.ndarray:
     return np.asarray(vectors, dtype=np.float32)
 
 
-def embed_query(query: str) -> np.ndarray:
-    """Tạo vector embedding chuẩn hóa L2 (float32) cho câu hỏi/truy vấn."""
-    query_prefix, _ = model_prefixes()
+@lru_cache(maxsize=256)
+def _embed_query_cached(model_name: str, query: str) -> np.ndarray:
+    query_prefix, _ = model_prefixes(model_name)
     model = get_embedding_model()
     vector = model.encode(
         [f"{query_prefix}{query}"],
         normalize_embeddings=True,
         show_progress_bar=False,
     )[0]
-    return np.asarray(vector, dtype=np.float32)
+    arr = np.asarray(vector, dtype=np.float32)
+    arr.flags.writeable = False
+    return arr
+
+
+def embed_query(query: str) -> np.ndarray:
+    """Tạo vector embedding chuẩn hóa L2 (float32) cho câu hỏi/truy vấn (có LRU cache)."""
+    return _embed_query_cached(EMBEDDING_MODEL, query).copy()
 
 
 def encode_vector(vector: np.ndarray) -> bytes:
