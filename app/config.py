@@ -39,7 +39,7 @@ SEMANTIC_JUDGE_TIMEOUT_SECONDS = 30
 SEMANTIC_JUDGE_NUM_CTX = 1024
 
 RETRIEVAL_VERSION = "e5-recursive-2"
-EXTRACTION_VERSION = "extraction-5"
-PDF_EXTRACTION_VERSION = "extraction-6"
+EXTRACTION_VERSION = "markitdown-1"
+PDF_EXTRACTION_VERSION = "markitdown-pdf-1"
 
 NO_EVIDENCE = "Không đủ thông tin trong tài liệu để trả lời câu hỏi này."

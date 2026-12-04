@@ -7,15 +7,10 @@ from app.config import (
     MAX_TEXT_CHARS,
     PDF_EXTRACTION_VERSION,
 )
-from app.rag.chunking import (
-    DocumentChunk,
-    chunk_markdown,
-    chunk_pdf_pages,
-    chunk_word_blocks,
-)
+from app.rag.chunking import DocumentChunk, chunk_markdown, chunk_pdf_pages
 from app.rag.text_utils import document_title
 from app.readers.pdf_reader import read_pdf
-from app.readers.word_reader import read_docx_blocks, read_legacy_doc_blocks
+from app.readers.word_reader import read_word_markdown
 
 DOCUMENT_EXTENSIONS = {".md", ".pdf", ".doc", ".docx"}
 
@@ -66,11 +61,11 @@ def process_document(filename: str, content: bytes) -> ProcessedDocument:
             raise ValueError("Tài liệu vượt quá 250.000 ký tự.")
         chunks = chunk_markdown(text, title)
     else:
-        blocks = read_docx_blocks(content) if extension == ".docx" else read_legacy_doc_blocks(content)
-        text = "\n\n".join(block_text for _, block_text in blocks)
+        # .docx/.doc -> Markdown (MarkItDown) rồi dùng chung bộ chia đoạn Markdown.
+        text = read_word_markdown(content, extension)
         if len(text) > MAX_TEXT_CHARS:
             raise ValueError("Tài liệu vượt quá 250.000 ký tự.")
-        chunks = chunk_word_blocks(blocks, title)
+        chunks = chunk_markdown(text, title)
 
     if not text.strip() and not (report and any(page["warning"] for page in report)):
         if extension == ".pdf":

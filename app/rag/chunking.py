@@ -163,45 +163,6 @@ def chunk_markdown(
     return chunks
 
 
-def chunk_word_blocks(
-    blocks: list[tuple[int, str]],
-    title: str,
-    max_chars: int = CHUNK_MAX_CHARS,
-    overlap: int = CHUNK_OVERLAP_CHARS,
-) -> list[DocumentChunk]:
-    """Chia tài liệu Word dựa trên cấp tiêu đề (Heading styles hoặc đánh số) và recursive split."""
-    sections: list[tuple[list[str], str]] = []
-    stack: list[tuple[int, str]] = []
-    buffer: list[str] = []
-
-    for level, text in blocks:
-        stripped = text.strip()
-        if not stripped:
-            continue
-        effective_level = level
-        if effective_level == 0 and _is_pdf_heading(stripped):
-            effective_level = (stack[-1][0] + 1) if stack else 1
-        if effective_level > 0:
-            body = "\n\n".join(buffer).strip()
-            if body:
-                sections.append(([name for _, name in stack], body))
-            buffer = []
-            stack = _push_heading(stack, effective_level, stripped)
-        else:
-            buffer.append(stripped)
-
-    body = "\n\n".join(buffer).strip()
-    if body:
-        sections.append(([name for _, name in stack], body))
-
-    chunks: list[DocumentChunk] = []
-    for headings, section_body in sections:
-        context = format_context(title, headings)
-        for piece in recursive_split(section_body, max_chars=max_chars, overlap=overlap):
-            chunks.append(DocumentChunk(text=piece, page=None, context=context))
-    return chunks
-
-
 def chunk_pdf_pages(
     pages: list[str],
     title: str,

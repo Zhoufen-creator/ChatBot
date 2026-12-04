@@ -9,12 +9,11 @@ from app.rag.chunking import (
     chunk_markdown,
     chunk_pdf_pages,
     chunk_plain_text,
-    chunk_word_blocks,
     recursive_split,
     with_context,
 )
 from app.readers.document_reader import process_document
-from app.readers.word_reader import read_docx_blocks
+from app.readers.markitdown_reader import clean_markdown
 
 
 def _build_docx(builder) -> bytes:
@@ -75,25 +74,34 @@ def test_chunk_pdf_pages_carries_heading_across_pages():
     assert chunks[2].context == "noi quy - 2. Xử lý sự cố"
 
 
-def test_docx_reader_and_word_chunking():
+def test_docx_converted_to_markdown_and_chunked():
     def build(doc: Document):
         doc.add_heading("Quy định sử dụng", level=1)
         doc.add_heading("Thời gian", level=2)
         doc.add_paragraph("Mở cửa từ thứ Hai đến thứ Sáu.")
+        doc.add_paragraph("Mang thẻ sinh viên", style="List Number")
         table = doc.add_table(rows=2, cols=2)
         table.cell(0, 0).text = "Phòng"
         table.cell(0, 1).text = "Số máy"
         table.cell(1, 0).text = "A305"
         table.cell(1, 1).text = "36"
 
-    content = _build_docx(build)
-    blocks = read_docx_blocks(content)
-    assert blocks[0] == (1, "Quy định sử dụng")
-    assert blocks[1] == (2, "Thời gian")
-    chunks = chunk_word_blocks(blocks, "huong dan")
-    assert len(chunks) == 1
-    assert chunks[0].context == "huong dan - Quy định sử dụng > Thời gian"
-    assert "A305 | 36" in chunks[0].text
+    doc = process_document("huong dan.docx", _build_docx(build))
+    assert doc.text.startswith("# Quy định sử dụng\n\n## Thời gian")
+    assert "1. Mang thẻ sinh viên" in doc.text
+    assert "| Phòng | Số máy |\n| --- | --- |\n| A305 | 36 |" in doc.text  # hàng tiêu đề rỗng đã được bỏ
+    assert len(doc.chunks) == 1
+    assert doc.chunks[0].context == "huong dan - Quy định sử dụng > Thời gian"
+
+
+def test_clean_markdown_drops_embedded_images():
+    md = "Trước ảnh\n\n![](data:image/png;base64...)\n\n\n\nSau ảnh"
+    assert clean_markdown(md) == "Trước ảnh\n\nSau ảnh"
+
+
+def test_clean_markdown_normalizes_spaces_and_unicode():
+    decomposed = "Thông tin phòng"  # NFD + NBSP như PDF hay xuất ra
+    assert clean_markdown(decomposed) == "Thông tin phòng"
 
 
 def test_process_document_for_md_docx_and_pdf():

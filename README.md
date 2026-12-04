@@ -1,6 +1,6 @@
 # Chatbox RAG trên Windows
 
-Ứng dụng hỏi đáp tài liệu (`.md`, `.pdf`, `.doc`, `.docx`) với **FastAPI**, **SQLite Vector Store**, **Recursive + Section-aware Chunking**, **Multilingual E5 Embeddings (`intfloat/multilingual-e5-small`)** và **Groq LLM API**.
+Ứng dụng hỏi đáp tài liệu (`.md`, `.pdf`, `.doc`, `.docx`) với **FastAPI**, **Microsoft MarkItDown** (chuyển PDF/Word sang Markdown), **SQLite Vector Store**, **Recursive + Section-aware Chunking**, **Multilingual E5 Embeddings (`intfloat/multilingual-e5-small`)** và **Groq LLM API**.
 
 ## 1. Chuẩn bị
 
