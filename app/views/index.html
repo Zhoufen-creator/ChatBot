@@ -89,10 +89,11 @@
                                 <input id="document-file" type="file" accept=".md,.pdf,.doc,.docx" multiple hidden>
 
                                 <div id="mode-switch" class="mode-switch" role="group" aria-label="Chế độ trả lời">
-                                    <button type="button" class="mode-option" data-mode="grounded" aria-pressed="true" disabled>Theo tài liệu</button>
+                                    <button type="button" class="mode-option" data-mode="auto" aria-pressed="true" disabled>Tự động</button>
+                                    <button type="button" class="mode-option" data-mode="grounded" aria-pressed="false" disabled>Theo tài liệu</button>
                                     <button type="button" class="mode-option" data-mode="normal" aria-pressed="false" disabled>Chat thường</button>
                                 </div>
-                                <span id="mode-hint" class="mode-hint">Trả lời dựa trên tài liệu đã lưu</span>
+                                <span id="mode-hint" class="mode-hint">Tự chọn tra tài liệu hoặc chat thường</span>
 
                                 <button id="send-button" class="primary send" type="submit" disabled>
                                     <span>Gửi</span>

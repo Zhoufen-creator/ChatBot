@@ -76,7 +76,7 @@ def create_turn(
     conversation_id: int,
     repo: Repository,
     question: Annotated[str, Form(max_length=1500)] = "",
-    mode: Annotated[Literal["normal", "grounded"], Form()] = "normal",
+    mode: Annotated[Literal["auto", "normal", "grounded"], Form()] = "auto",
     files: Annotated[list[UploadFile] | None, File()] = None,
     document_ids: Annotated[list[int] | None, Form()] = None,
 ) -> SavedReply:

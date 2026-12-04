@@ -12,7 +12,7 @@ from app.services.cache_service import (
     set_cached_reply,
     set_semantic_cached_reply,
 )
-from app.config import MAX_UPLOAD_BYTES, NO_EVIDENCE
+from app.config import MAX_UPLOAD_BYTES, NO_EVIDENCE, ROUTER_HISTORY_MESSAGES
 from app.models.chat import DocumentChatResponse, DocumentRead, DocumentSection, SavedReply
 from app.rag.chunking import DocumentChunk, chunk_plain_text, with_context
 from app.rag.embedding import decode_matrix, embed_passages, encode_matrix
@@ -21,6 +21,7 @@ from app.rag.retrieval import retrieve_sources
 from app.rag.text_utils import is_summary_request, normalized_words
 from app.repositories.chat_repository import ChatRepository
 from app.repositories.memory_repository import MemoryRepository, memory_lock
+from app.services.router_service import decide_route
 from app.services.document_comparison import combine_evidence, comparison_for, numeric_evidence, scoped_candidates
 from app.services.scoped_scores import answer_scoped_scores, score_scopes
 from app.services.storage_service import (
@@ -208,6 +209,18 @@ def evidence_questions(question: str) -> list[str]:
     return [question]
 
 
+def resolve_auto_mode(memory: MemoryRepository, conversation_id: int, question: str, has_files_or_command: bool) -> str:
+    """Chế độ "Tự động": tệp đính kèm/lệnh Memory giữ logic cũ (tra tài liệu); còn lại để Jev quyết định."""
+    if has_files_or_command:
+        return "grounded"
+    decision = decide_route(
+        question,
+        memory.conversation_history(conversation_id, ROUTER_HISTORY_MESSAGES),
+        [item["source"] for item in memory.list_items() if item["status"] == "learned"],
+    )
+    return "grounded" if decision.use_rag else "normal"
+
+
 def send_turn(
     repo: ChatRepository,
     conversation_id: int,
@@ -270,7 +283,10 @@ def send_turn(
             raise ValueError("Nội dung ghi nhớ cần có chữ hoặc số.")
         learned.append(memory_note_entry(f"Hội thoại #{conversation_id}", body))
 
-    cache_key, scope_key, cached_reply, revision = None, None, None, None
+    if mode == "auto":
+        mode = resolve_auto_mode(memory, conversation_id, question, bool(attachments or wants_learn or learned or wants_read))
+
+    cache_key, scope_key, cached_reply, revision, route = None, None, None, None, None
     documents: list[DocumentRead] = []
 
     if wants_learn or learned:
@@ -282,6 +298,7 @@ def send_turn(
         ]
         reply = DocumentChatResponse(answer="")
     elif mode == "grounded" or attachments:
+        route = "grounded"
         parts = evidence_questions(question)
         revision = memory.current_revision()
         signature = json.dumps(
@@ -320,6 +337,7 @@ def send_turn(
                 if warnings:
                     reply.answer += "\n\nTài liệu cần kiểm tra trước khi hỏi đáp.\n" + "\n".join(warnings)
     else:
+        route = "normal"
         history = memory.conversation_history(conversation_id)
         reply = DocumentChatResponse(answer=generate_chat_reply(question, history=history))
 
@@ -335,4 +353,5 @@ def send_turn(
         attachments=attachments,
         cached=cached_reply is not None,
         read_documents=documents,
+        route=route,
     )

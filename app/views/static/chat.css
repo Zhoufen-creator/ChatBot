@@ -524,6 +524,21 @@ button:disabled {
     font-weight: 800;
 }
 
+.route-badge {
+    margin-left: 0.25rem;
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    background: var(--subtle);
+    color: var(--muted);
+}
+
+.route-badge--grounded {
+    background: var(--accent-soft);
+    color: var(--accent);
+}
+
 .copy-button {
     border: 1px solid transparent;
     background: transparent;

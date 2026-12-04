@@ -81,3 +81,4 @@ class SavedReply(DocumentChatResponse):
     cached: bool = False
     attachments: list[MessageFile] = Field(default_factory=list)
     read_documents: list[DocumentRead] = Field(default_factory=list)
+    route: Literal["grounded", "normal"] | None = None

@@ -17,6 +17,7 @@ const memoryFileInput = $("#memory-file");
 const modeHint = $("#mode-hint");
 
 const MODE_HINTS = {
+    auto: "Tự chọn tra tài liệu hoặc chat thường",
     grounded: "Trả lời dựa trên tài liệu đã lưu",
     normal: "Trò chuyện tự do",
 };
@@ -24,7 +25,7 @@ const MODE_HINTS = {
 let conversations = [];
 let active = null;
 let attachments = [];
-let answerMode = "grounded";
+let answerMode = "auto";
 let busy = false;
 
 function element(tag, text, className) {
@@ -44,7 +45,7 @@ function autoResizeInput() {
 }
 
 function setMode(mode) {
-    answerMode = mode === "normal" ? "normal" : "grounded";
+    answerMode = Object.hasOwn(MODE_HINTS, mode) ? mode : "auto";
     for (const button of document.querySelectorAll(".mode-option")) {
         button.setAttribute("aria-pressed", String(button.dataset.mode === answerMode));
     }
@@ -248,13 +249,21 @@ function renderReadDocument(doc) {
     return details;
 }
 
-function appendMessage(role, content, files = [], readDocuments = []) {
+const ROUTE_LABELS = {
+    grounded: "Đã tra tài liệu",
+    normal: "Chat thường",
+};
+
+function appendMessage(role, content, files = [], readDocuments = [], route = null) {
     const message = element("article", "", `message message--${role}`);
     if (role === "assistant") {
         const header = element("div", "", "message-header");
         const author = element("div", "", "message-author");
         author.append(element("span", "AI", "avatar-ai"), element("span", "Trợ lý"));
         header.append(author);
+        if (route && ROUTE_LABELS[route]) {
+            author.append(element("span", ROUTE_LABELS[route], `route-badge route-badge--${route}`));
+        }
 
         if (content) {
             const copy = element("button", "Sao chép", "copy-button");
@@ -565,7 +574,8 @@ form.addEventListener("submit", (event) => {
             typing.remove();
             pending.remove();
             appendMessage("user", question || "Đọc tài liệu đính kèm.", reply.attachments);
-            appendMessage("assistant", reply.answer, [], reply.read_documents);
+            const routeLabel = answerMode === "auto" ? reply.route : null;
+            appendMessage("assistant", reply.answer, [], reply.read_documents, routeLabel);
             questionInput.value = "";
             autoResizeInput();
             attachments = [];
@@ -843,7 +853,7 @@ $("#clear-memory").addEventListener("click", () => {
     }
 });
 
-setMode("grounded");
+setMode("auto");
 
 runAction(async () => {
     conversations = await api("/conversations");

@@ -8,6 +8,7 @@ load_dotenv(PROJECT_DIR / ".env")
 
 # Bí mật / biến hạ tầng theo môi trường chạy
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
+TYPESAFE_API_KEY = os.getenv("TYPESAFE_API_KEY", "")
 REDIS_URL = os.getenv("REDIS_URL", "")
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 
@@ -42,6 +43,14 @@ SEMANTIC_JUDGE_MODEL = OLLAMA_CHAT_MODEL
 SEMANTIC_JUDGE_THRESHOLD = 0.9
 SEMANTIC_JUDGE_TIMEOUT_SECONDS = 30
 SEMANTIC_JUDGE_NUM_CTX = OLLAMA_NUM_CTX
+
+# Router chế độ "Tự động": Jev (TypeSafe) quyết định câu hỏi có cần tra tài liệu (RAG) hay chat thường.
+TYPESAFE_API_URL = "https://api.typesafe.ai/v1/systemone"
+ROUTER_MODEL = "jev-latest"
+ROUTER_RAG_THRESHOLD = 0.5
+ROUTER_TIMEOUT_SECONDS = 5
+ROUTER_HISTORY_MESSAGES = 4
+ROUTER_MAX_DOCUMENTS = 30
 
 RETRIEVAL_VERSION = "e5-recursive-2"
 EXTRACTION_VERSION = "markitdown-1"
