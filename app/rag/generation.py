@@ -3,11 +3,27 @@ import time
 
 import requests
 
-from app.config import GROQ_API_KEY, GROQ_API_URL, GROQ_MODEL, GROQ_TIMEOUT_SECONDS, NO_EVIDENCE
+from app.config import (
+    GROQ_API_KEY,
+    GROQ_API_URL,
+    GROQ_MODEL,
+    GROQ_TIMEOUT_SECONDS,
+    NO_EVIDENCE,
+    OLLAMA_CHAT_MODEL,
+    OLLAMA_NUM_CTX,
+    OLLAMA_TIMEOUT_SECONDS,
+    OLLAMA_URL,
+)
 from app.models.chat import DocumentChatResponse, DocumentSource
 from app.rag.chunking import with_context
 from app.rag.text_utils import normalized_words
 
+# ===== CÔNG TẮC LLM sinh câu trả lời =====
+# "ollama": Qwen3 chạy local qua Ollama (miễn phí) | "groq": Groq API.
+LLM_PROVIDER = "ollama"
+LLM_MODEL = OLLAMA_CHAT_MODEL if LLM_PROVIDER == "ollama" else GROQ_MODEL
+
+THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 CITATION_RE = re.compile(r"\s*\[(\d+(?:\s*,\s*\d+)*)\]")
 
 
@@ -123,6 +139,55 @@ def call_groq(
     raise LLMError("Hệ thống đang quá tải. Hãy thử lại sau.", 503)
 
 
+def call_ollama(
+    messages: list[dict[str, str]],
+    *,
+    temperature: float = 0.0,
+    max_tokens: int = 2000,
+) -> str:
+    """Gọi Qwen3 chạy local qua Ollama (/api/chat), cùng chữ ký và kiểu lỗi với call_groq."""
+    payload = {
+        "model": OLLAMA_CHAT_MODEL,
+        "messages": messages,
+        "stream": False,
+        "keep_alive": "30m",
+        "options": {"temperature": temperature, "num_predict": max_tokens, "num_ctx": OLLAMA_NUM_CTX},
+    }
+    try:
+        response = requests.post(f"{OLLAMA_URL}/api/chat", json=payload, timeout=OLLAMA_TIMEOUT_SECONDS)
+    except requests.Timeout as error:
+        raise LLMError("Mô hình local phản hồi quá lâu. Hãy thử lại.", 504) from error
+    except requests.RequestException as error:
+        raise LLMError("Không kết nối được Ollama. Hãy mở Ollama trên máy rồi thử lại.", 503) from error
+
+    if response.status_code == 404:
+        raise LLMError(f"Ollama chưa có model {OLLAMA_CHAT_MODEL}. Hãy chạy: ollama pull {OLLAMA_CHAT_MODEL}", 502)
+    if not response.ok:
+        raise LLMError(f"Mô hình local gặp lỗi ({response.status_code}) khi tạo câu trả lời.", 502)
+
+    try:
+        content = response.json()["message"]["content"]
+    except (KeyError, TypeError, ValueError) as error:
+        raise LLMError("Phản hồi từ mô hình local có định dạng không hợp lệ.", 502) from error
+
+    content = THINK_RE.sub("", content or "").strip()
+    if not content:
+        raise LLMError("Mô hình local không trả về nội dung câu trả lời.", 502)
+    return content
+
+
+def call_llm(
+    messages: list[dict[str, str]],
+    *,
+    temperature: float = 0.0,
+    max_tokens: int = 2000,
+) -> str:
+    """Gọi LLM theo công tắc LLM_PROVIDER ở đầu file ("groq" hoặc "ollama")."""
+    if LLM_PROVIDER == "ollama":
+        return call_ollama(messages, temperature=temperature, max_tokens=max_tokens)
+    return call_groq(messages, temperature=temperature, max_tokens=max_tokens)
+
+
 def generate_chat_reply(question: str, history: list[dict[str, str]] | None = None) -> str:
     """Sinh câu trả lời chế độ Chat thường."""
     messages: list[dict[str, str]] = [
@@ -131,7 +196,7 @@ def generate_chat_reply(question: str, history: list[dict[str, str]] | None = No
     if history:
         messages.extend(history[-8:])
     messages.append({"role": "user", "content": question})
-    return call_groq(messages, temperature=0.3)
+    return call_llm(messages, temperature=0.3)
 
 
 def generate_grounded_answer(question: str, candidates: list[DocumentSource]) -> DocumentChatResponse:
@@ -140,7 +205,7 @@ def generate_grounded_answer(question: str, candidates: list[DocumentSource]) ->
         return DocumentChatResponse(answer=NO_EVIDENCE)
 
     prompt = build_grounded_prompt(question, candidates)
-    raw_answer = call_groq([{"role": "user", "content": prompt}], temperature=0.0)
+    raw_answer = call_llm([{"role": "user", "content": prompt}], temperature=0.0)
     answer = strip_citations(raw_answer, len(candidates))
 
     if is_no_evidence_answer(answer):

@@ -16,7 +16,6 @@ from app.config import (
     CHUNK_MAX_CHARS,
     CHUNK_OVERLAP_CHARS,
     EMBEDDING_MODEL,
-    GROQ_MODEL,
     OLLAMA_URL,
     REDIS_URL,
     RETRIEVAL_VERSION,
@@ -30,6 +29,7 @@ from app.config import (
     TOP_K_SINGLE,
 )
 from app.models.chat import DocumentChatResponse
+from app.rag.generation import LLM_MODEL
 from app.rag.embedding import decode_vector, embed_query, encode_vector
 from app.rag.text_utils import normalized_words
 
@@ -78,7 +78,7 @@ def _scope_metadata(signature: str, revision: int) -> dict:
     return {
         "content": signature,
         "revision": revision,
-        "model": GROQ_MODEL,
+        "model": LLM_MODEL,
         "embedding_model": EMBEDDING_MODEL,
         "retrieval": RETRIEVAL_VERSION,
         "chunk_max_chars": CHUNK_MAX_CHARS,

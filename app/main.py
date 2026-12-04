@@ -7,8 +7,9 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.config import EMBEDDING_MODEL, GROQ_MODEL, PROJECT_DIR, RETRIEVAL_VERSION
+from app.config import EMBEDDING_MODEL, PROJECT_DIR, RETRIEVAL_VERSION
 from app.controllers.chat_controller import STATIC_DIR, router
+from app.rag.generation import LLM_MODEL, LLM_PROVIDER
 from app.repositories.chat_repository import ChatRepository, RepositoryError
 from app.services.memory_service import sync_legacy_documents
 
@@ -43,7 +44,8 @@ def backend_version(request: Request) -> dict:
         "build": request.app.state.build,
         "retrieval": RETRIEVAL_VERSION,
         "embedding_model": EMBEDDING_MODEL,
-        "llm_model": GROQ_MODEL,
+        "llm_provider": LLM_PROVIDER,
+        "llm_model": LLM_MODEL,
     }
 
 

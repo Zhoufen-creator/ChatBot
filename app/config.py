@@ -16,6 +16,11 @@ GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_MODEL = "openai/gpt-oss-20b"
 GROQ_TIMEOUT_SECONDS = 120
 
+OLLAMA_CHAT_MODEL = "qwen3:4b-instruct-2507-q4_K_M"
+OLLAMA_TIMEOUT_SECONDS = 300
+# Dùng chung cho sinh câu trả lời và bộ xác nhận Semantic Cache: khác num_ctx thì Ollama phải nạp lại model.
+OLLAMA_NUM_CTX = 8192
+
 EMBEDDING_MODEL = "intfloat/multilingual-e5-small"
 CHUNK_MAX_CHARS = 800
 CHUNK_OVERLAP_CHARS = 100
@@ -33,10 +38,10 @@ CACHE_TTL_SECONDS = 86400
 # 2) LLM local qua Ollama xác nhận: precision 100%, recall ~93%; model rất dứt khoát nên ngưỡng 0.5–0.99 cho cùng kết quả.
 SEMANTIC_CANDIDATE_THRESHOLD = 0.75
 SEMANTIC_CANDIDATE_TOP_K = 3  # 0 = tắt Semantic Cache
-SEMANTIC_JUDGE_MODEL = "qwen3:4b-instruct-2507-q4_K_M"
+SEMANTIC_JUDGE_MODEL = OLLAMA_CHAT_MODEL
 SEMANTIC_JUDGE_THRESHOLD = 0.9
 SEMANTIC_JUDGE_TIMEOUT_SECONDS = 30
-SEMANTIC_JUDGE_NUM_CTX = 1024
+SEMANTIC_JUDGE_NUM_CTX = OLLAMA_NUM_CTX
 
 RETRIEVAL_VERSION = "e5-recursive-2"
 EXTRACTION_VERSION = "markitdown-1"

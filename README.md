@@ -19,7 +19,7 @@ Copy-Item .env.example .env
 
 Các biến trong `.env`:
 
-- `GROQ_API_KEY`: khóa API Groq (bắt buộc).
+- `GROQ_API_KEY`: khóa API Groq (cần khi công tắc `LLM_PROVIDER` ở `app/rag/generation.py` là `"groq"`). Đặt `"ollama"` để dùng Qwen3 local (cần `ollama pull qwen3:4b-instruct-2507-q4_K_M`).
 - *(Tùy chọn khi chạy ngoài Docker và có Redis cục bộ)* `REDIS_URL=redis://127.0.0.1:6379/0`.
 
 ## 3. Cài thư viện
