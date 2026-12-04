@@ -42,7 +42,6 @@ READ_COMMAND = re.compile(
     r"(?:cai nay|(?:tai lieu|tep|file)(?: nay| dinh kem| nay dinh kem)?)"
     r"(?: giup (?:toi|minh|em))?(?: duoc khong| nhe)?"
 )
-QUESTION_PHRASE = re.compile(r"\b(bao nhieu|la gi|the nao|o dau|khi nao|tai sao|nhu the nao|gom nhung gi)\b")
 
 
 def read_attachment(
@@ -186,25 +185,18 @@ def grounded_answer(
             results.append(result)
         return combine_evidence(plan, results)
 
-    candidates = retrieve_sources(question, attachments, memory_rows, memory_vectors)
+    candidates = retrieve_sources(question, attachments, memory_rows, memory_vectors, query_vec=query_vec)
     return generate_grounded_answer(question, candidates)
 
 
 def evidence_questions(question: str) -> list[str]:
-    """Tách câu hỏi ghép thành các vế độc lập để truy xuất và kiểm chứng từng ý."""
+    """Chỉ tách câu hỏi ghép khi có phần kích hoạt tính toán số liệu/điểm; giữ nguyên ngữ cảnh cho LLM."""
     if is_summary_request(question):
         return [question]
-    parts = []
-    for text in re.split(r"(?<=\?)\s*|[;\n]+", question):
-        start = 0
-        for match in re.finditer(r"\s+(?:v[àa]|c[òo]n)\s+", text, re.IGNORECASE):
-            left, right = text[start : match.start()], text[match.end() :]
-            if all(QUESTION_PHRASE.search(" ".join(normalized_words(side))) for side in (left, right)):
-                parts.append(left.strip())
-                start = match.end()
-        if text[start:].strip():
-            parts.append(text[start:].strip())
-    return parts or [question]
+    candidates = [part.strip() for part in re.split(r"(?<=\?)\s*|[;\n]+", question) if part.strip()]
+    if len(candidates) > 1 and any(score_scopes(part) or comparison_for(part) for part in candidates):
+        return candidates
+    return [question]
 
 
 def send_turn(

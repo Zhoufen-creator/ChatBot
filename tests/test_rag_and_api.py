@@ -267,6 +267,27 @@ def test_api_end_to_end_with_mocked_groq(tmp_path: Path, monkeypatch: pytest.Mon
         assert client.delete(f"/api/conversations/{extra['id']}").status_code == 204
         assert all(item["id"] != extra["id"] for item in client.get("/api/conversations").json())
 
+        # 10. Câu hỏi nhiều câu phụ thuộc nhau không bị cắt rời làm mất ngữ cảnh.
+        groq_calls = 0
+        original_call = fake_call_groq
+
+        def counting_call(messages, *, temperature=0.0, max_tokens=2000):
+            nonlocal groq_calls
+            groq_calls += 1
+            return original_call(messages, temperature=temperature, max_tokens=max_tokens)
+
+        monkeypatch.setattr("app.rag.generation.call_groq", counting_call)
+        multi = client.post(
+            f"/api/conversations/{conv_id}/turns",
+            data={
+                "question": "Phòng máy A305 có bao nhiêu máy vi tính? Nếu đủ thì hoạt động lúc mấy giờ?",
+                "mode": "grounded",
+            },
+        )
+        assert multi.status_code == 200
+        assert groq_calls == 1
+        assert NO_EVIDENCE not in multi.json()["answer"]
+
 
 def test_scoped_scores_with_recursive_chunks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("CHATBOX_DATA_DIR", str(tmp_path))
