@@ -4,6 +4,14 @@ from hashlib import sha256
 
 import numpy as np
 
+from app.services.cache_service import (
+    build_cache_key,
+    build_scope_key,
+    get_cached_reply,
+    get_semantic_cached_reply,
+    set_cached_reply,
+    set_semantic_cached_reply,
+)
 from app.config import MAX_UPLOAD_BYTES, NO_EVIDENCE
 from app.models.chat import DocumentChatResponse, DocumentRead, DocumentSection, SavedReply
 from app.rag.chunking import DocumentChunk, chunk_plain_text, with_context
@@ -16,7 +24,6 @@ from app.repositories.memory_repository import MemoryRepository, memory_lock
 from app.services.document_comparison import combine_evidence, comparison_for, numeric_evidence, scoped_candidates
 from app.services.scoped_scores import answer_scoped_scores, score_scopes
 from app.services.storage_service import (
-    answer_cache_key,
     document_memory_item,
     extraction_warning,
     prepare_document,
@@ -156,6 +163,8 @@ def grounded_answer(
     attachments: list[dict],
     memory_rows: list[dict],
     memory_vectors: np.ndarray,
+    *,
+    query_vec: np.ndarray | None = None,
 ) -> DocumentChatResponse:
     """Trả lời câu hỏi dựa trên tài liệu: ưu tiên tính toán số liệu xác định, sau đó E5 + Groq."""
     scopes = score_scopes(question)
@@ -261,7 +270,7 @@ def send_turn(
             raise ValueError("Nội dung ghi nhớ cần có chữ hoặc số.")
         learned.append(memory_note_entry(f"Hội thoại #{conversation_id}", body))
 
-    cache_key, cached, revision = None, None, None
+    cache_key, scope_key, cached_reply, revision = None, None, None, None
     documents: list[DocumentRead] = []
 
     if wants_learn or learned:
@@ -279,23 +288,31 @@ def send_turn(
             [mode, [(item["document_id"], item["revision"], item["filename"]) for item in attachments]],
             ensure_ascii=False,
         )
-        cache_key = answer_cache_key(question, signature, revision) if not warnings else None
+        cache_key = build_cache_key(question, signature, revision) if not warnings else None
+        scope_key = build_scope_key(signature, revision) if (not warnings and len(parts) == 1) else None
 
         with memory_lock:
             memory.verify_revision(revision)
-            cached = memory.cached(conversation_id, cache_key)
-            if cached:
-                reply = DocumentChatResponse.model_validate_json(cached)
+            cached_reply = get_cached_reply(cache_key)
+            if cached_reply is None and scope_key is not None:
+                cached_reply = get_semantic_cached_reply(parts[0], scope_key)
+            if cached_reply is None:
+                raw_sqlite = memory.cached(conversation_id, cache_key)
+                if raw_sqlite:
+                    cached_reply = DocumentChatResponse.model_validate_json(raw_sqlite)
+
+            if cached_reply is not None:
+                reply = cached_reply
             else:
                 if mode == "grounded":
                     _, memory_rows, memory_vectors = memory.recall_all()
                 else:
                     memory_rows, memory_vectors = [], np.empty((0, 0), dtype=np.float32)
 
-                answers = [grounded_answer(part, trusted, memory_rows, memory_vectors) for part in parts]
-                if len(answers) == 1:
-                    reply = answers[0]
+                if len(parts) == 1:
+                    reply = grounded_answer(parts[0], trusted, memory_rows, memory_vectors)
                 else:
+                    answers = [grounded_answer(part, trusted, memory_rows, memory_vectors) for part in parts]
                     reply = DocumentChatResponse(
                         answer="\n\n".join(answer.answer for answer in answers),
                         sources=[source for answer in answers for source in answer.sources],
@@ -307,10 +324,15 @@ def send_turn(
         reply = DocumentChatResponse(answer=generate_chat_reply(question, history=history))
 
     memory.save_turn(conversation_id, question, reply, attachments, revision, cache_key, learned, documents)
+    if cache_key and cached_reply is None and not warnings:
+        set_cached_reply(cache_key, reply)
+        if scope_key and reply.answer != NO_EVIDENCE:
+            set_semantic_cached_reply(scope_key, parts[0], reply)
+
     return SavedReply(
         answer=reply.answer,
         sources=reply.sources,
         attachments=attachments,
-        cached=bool(cached),
+        cached=cached_reply is not None,
         read_documents=documents,
     )

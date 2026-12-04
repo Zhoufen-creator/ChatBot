@@ -6,21 +6,37 @@ from dotenv import load_dotenv
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 load_dotenv(PROJECT_DIR / ".env")
 
-GROQ_API_URL = os.getenv("GROQ_API_URL", "https://api.groq.com/openai/v1/chat/completions")
+# Bí mật / biến hạ tầng theo môi trường chạy
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
-GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
-GROQ_TIMEOUT_SECONDS = int(os.getenv("GROQ_TIMEOUT_SECONDS", "120"))
+REDIS_URL = os.getenv("REDIS_URL", "")
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 
-EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "intfloat/multilingual-e5-small")
-CHUNK_MAX_CHARS = int(os.getenv("CHUNK_MAX_CHARS", "800"))
-CHUNK_OVERLAP_CHARS = int(os.getenv("CHUNK_OVERLAP_CHARS", "100"))
+# Cấu hình mô hình & xử lý tài liệu
+GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
+GROQ_MODEL = "openai/gpt-oss-20b"
+GROQ_TIMEOUT_SECONDS = 120
 
-TOP_K_SINGLE = int(os.getenv("TOP_K_SINGLE", "5"))
-TOP_K_MULTI = int(os.getenv("TOP_K_MULTI", "8"))
-MAX_FILES = int(os.getenv("MAX_FILES", "4"))
+EMBEDDING_MODEL = "intfloat/multilingual-e5-small"
+CHUNK_MAX_CHARS = 800
+CHUNK_OVERLAP_CHARS = 100
+
+TOP_K_SINGLE = 5
+TOP_K_MULTI = 8
+MAX_FILES = 4
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 MAX_TEXT_CHARS = 250_000
 MAX_PDF_PAGES = 60
+
+CACHE_TTL_SECONDS = 86400
+# Semantic Cache 2 tầng (đo trên tests/data/semantic_cache_pairs.json bằng scripts/eval_semantic_cache.py):
+# 1) E5 lấy ứng viên: cặp cùng nghĩa thấp nhất ~0.77, nên ngưỡng thấp để không bỏ sót.
+# 2) LLM local qua Ollama xác nhận: precision 100%, recall ~93%; model rất dứt khoát nên ngưỡng 0.5–0.99 cho cùng kết quả.
+SEMANTIC_CANDIDATE_THRESHOLD = 0.75
+SEMANTIC_CANDIDATE_TOP_K = 3  # 0 = tắt Semantic Cache
+SEMANTIC_JUDGE_MODEL = "qwen3:4b-instruct-2507-q4_K_M"
+SEMANTIC_JUDGE_THRESHOLD = 0.9
+SEMANTIC_JUDGE_TIMEOUT_SECONDS = 30
+SEMANTIC_JUDGE_NUM_CTX = 1024
 
 RETRIEVAL_VERSION = "e5-recursive-2"
 EXTRACTION_VERSION = "extraction-5"

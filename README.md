@@ -17,11 +17,10 @@ Sao chép `.env.example` thành `.env` và điền `GROQ_API_KEY`:
 Copy-Item .env.example .env
 ```
 
-Các biến cấu hình trong `.env`:
+Các biến trong `.env`:
 
 - `GROQ_API_KEY`: khóa API Groq (bắt buộc).
-- `GROQ_MODEL`: mô hình sinh câu trả lời (mặc định `openai/gpt-oss-20b`).
-- `EMBEDDING_MODEL`: mô hình embedding họ E5 (mặc định `intfloat/multilingual-e5-small`).
+- *(Tùy chọn khi chạy ngoài Docker và có Redis cục bộ)* `REDIS_URL=redis://127.0.0.1:6379/0`.
 
 ## 3. Cài thư viện
 

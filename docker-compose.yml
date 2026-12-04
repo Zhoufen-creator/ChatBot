@@ -9,27 +9,52 @@ services:
     environment:
       - CHATBOX_DATA_DIR=/app/data
       - HF_HOME=/cache/huggingface
+      - REDIS_URL=redis://redis:6379/0
+      # Semantic Cache gọi Ollama đang chạy trên máy host (không có Ollama -> chỉ còn Exact Cache).
+      - OLLAMA_URL=http://host.docker.internal:11434
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      redis:
+        condition: service_healthy
     volumes:
       - ./app:/app/app
       - ./demo:/app/demo
       - ./data:/app/data
       - hf_cache:/cache/huggingface
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    command: [ "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload" ]
     restart: unless-stopped
 
   test:
     build: .
-    profiles: ["test"]
+    profiles: [ "test" ]
     env_file:
       - .env
     environment:
       - HF_HOME=/cache/huggingface
+      - REDIS_URL=
     volumes:
       - ./app:/app/app
       - ./tests:/app/tests
       - ./demo:/app/demo
       - hf_cache:/cache/huggingface
-    command: ["pytest", "-v"]
+    command: [ "pytest", "-v" ]
+
+  redis:
+    image: redis:7-alpine
+    container_name: chatbot-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: [ "redis-server", "--appendonly", "yes" ]
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
 
 volumes:
   hf_cache:
+  redis_data:

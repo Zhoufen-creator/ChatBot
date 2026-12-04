@@ -5,15 +5,6 @@ from pathlib import PurePosixPath
 
 import numpy as np
 
-from app.config import (
-    CHUNK_MAX_CHARS,
-    CHUNK_OVERLAP_CHARS,
-    EMBEDDING_MODEL,
-    GROQ_MODEL,
-    RETRIEVAL_VERSION,
-    TOP_K_MULTI,
-    TOP_K_SINGLE,
-)
 from app.rag.chunking import DocumentChunk, with_context
 from app.rag.embedding import decode_matrix, embed_passages, encode_matrix
 from app.readers.document_reader import DOCUMENT_EXTENSIONS, extraction_version, process_document
@@ -127,20 +118,3 @@ def document_memory_item(
         "review_reason": review_reason,
         "chunks": paired,
     }
-
-
-def answer_cache_key(question: str, signature: str, revision: int) -> str:
-    """Sinh khóa cache phụ thuộc vào câu hỏi, tập tệp, phiên bản Memory và cấu hình RAG."""
-    settings = {
-        "question": question,
-        "content": signature,
-        "revision": revision,
-        "model": GROQ_MODEL,
-        "embedding_model": EMBEDDING_MODEL,
-        "retrieval": RETRIEVAL_VERSION,
-        "chunk_max_chars": CHUNK_MAX_CHARS,
-        "chunk_overlap_chars": CHUNK_OVERLAP_CHARS,
-        "top_k_single": TOP_K_SINGLE,
-        "top_k_multi": TOP_K_MULTI,
-    }
-    return sha256(json.dumps(settings, sort_keys=True).encode("utf-8")).hexdigest()
